@@ -16,6 +16,7 @@
 日志：~/.claude/hooks/keep_working.log
 """
 
+import glob
 import json
 import os
 import re
@@ -43,10 +44,20 @@ QUOTED_WEAK = re.compile(r"[「“\"'](然后|随后|下一步)")
 USER_ACTION = re.compile(r"(继续|推进|优化|修复|解决|实现|调整|处理|清理|检查|加上|加个|删|改|做|搞|看|读|开始|帮我|给我|设计|跑|验证|试)")
 # 动作宣告：先看/我要/我来/让我/开始/准备… 且本轮一个工具都没调 → 判定为"只说不做"
 CONT_ACTION = re.compile(
-    r"(先(看|检查|做|处理|改|写|跑|验证|确认|去|试试)|我要|我来|让我|开始|准备|着手)"
-    r"[^。！？!?]{0,80}[。！？!?]?\s*$"
+    r"(先|再|然后|接着|下一步|这就|马上|稍等|待我|现在去|我去|让我|我来|我要)"
+    r"[^。！？!?]{0,60}"
+    r"(诊断|查|看|检查|排查|确认|核对|拉|读|分析|统计|测试|验证|部署|重启|修|改|跑|执行|处理|写|做|试|监控|对比|评估)"
+    r"|我(先|来|去|这就|马上)?(查|检查|排查|诊断|确认|核对|拉取|拉|读取|分析|统计|测试|验证|部署|重启|更新)(一下|下|个|完)?"
+    r"|我(看看|查查|先看|先查)"
 )
 DONE_MARKERS = ("TASK_COMPLETE", "任务已完成", "全部完成", "收工")
+# 漏判自检：结尾是"意图词 + 动作词"但未被上面的规则拦截 → 记 SUSPECT，供下一回合自查
+SUSPECT_TAIL = re.compile(
+    r"(先|我(?:先|来|去|这就|马上)?|然后|接着|下一步|马上|这就|待|稍后|随后)"
+    r"[^。！？!?]{0,30}"
+    r"(诊断|排查|核对|拉取|部署|重启|更新|检查|确认|分析|统计|测试|验证|修复|实现|处理|读取|查看|查一下|看一下|看|查)"
+    r"[^。！？!?]{0,20}[。！？!?]?\s*$"
+)
 
 
 def log(msg: str) -> None:
@@ -96,6 +107,26 @@ def read_transcript(path: str) -> list:
     except Exception:
         pass
     return lines
+
+
+def resolve_transcript(data: dict) -> str:
+    """兼容不同客户端的字段名；缺失时按 session_id 在 projects 目录里反查。"""
+    tp = (data.get("transcript_path") or data.get("transcriptPath")
+          or data.get("transcript") or "")
+    if tp and os.path.exists(tp):
+        return tp
+    sid = str(data.get("session_id") or "")
+    if not sid:
+        return tp
+    cands = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl"))
+    if len(cands) == 1:
+        return cands[0]
+    cwd = str(data.get("cwd") or os.getcwd())
+    enc = cwd.replace("/", "-")
+    cand = os.path.expanduser(f"~/.claude/projects/{enc}/{sid}.jsonl")
+    if os.path.exists(cand):
+        return cand
+    return cands[0] if cands else tp
 
 
 def replay_plan(lines: list) -> list:
@@ -210,12 +241,17 @@ def main() -> int:
         return 0
 
     if event == "UserPromptSubmit":
+        prev = load_state(spath)
+        note = ""
+        if prev.get("suspect"):
+            note = (f"【钩子自查】上一回合疑似漏判续跑语（{prev['suspect'][-80:]}）。"
+                    "若当时工作未完成，先继续原任务并修补钩子，再处理新指令；若已完成则忽略。")
         save_state(spath, {"blocks": 0})
-        log(f"UPS session={session_id}")
+        log(f"UPS session={session_id} suspect={'yes' if note else 'no'}")
         out = {
             "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
-                "additionalContext": (
+                "additionalContext": note + (
                     "【长任务模式】这是一个需要持续执行的任务：在任务清单全部完成前不要结束回合；"
                     "不要用\"接下来…/继续…\"作为收尾——直接调用工具把下一步做掉；"
                     "只有任务确实完成、或必须由用户提供信息时才能停下。"
@@ -233,7 +269,7 @@ def main() -> int:
     if event == "PreToolUse":
         tool_name = str(data.get("tool_name") or "")
         if tool_name.endswith("wrap_up"):
-            transcript_path = data.get("transcript_path") or ""
+            transcript_path = resolve_transcript(data)
             plan = replay_plan(read_transcript(transcript_path)) if transcript_path else []
             pending = sum(1 for s in plan if s in ("pending", "in_progress"))
             if pending > 0:
@@ -247,7 +283,7 @@ def main() -> int:
     if event == "PostToolUse":
         tool_name = str(data.get("tool_name") or "")
         if tool_name.endswith("update_plan"):
-            transcript_path = data.get("transcript_path") or ""
+            transcript_path = resolve_transcript(data)
             plan = replay_plan(read_transcript(transcript_path)) if transcript_path else []
             pending = sum(1 for s in plan if s in ("pending", "in_progress"))
             if pending > 0:
@@ -269,8 +305,8 @@ def main() -> int:
     st = load_state(spath)
     blocks = int(st.get("blocks", 0))
 
-    transcript_path = data.get("transcript_path") or ""
-    text = data.get("last_assistant_message") or ""
+    transcript_path = resolve_transcript(data)
+    text = (data.get("last_assistant_message") or data.get("lastAssistantMessage") or "")
     if not text and transcript_path:
         lines = read_transcript(transcript_path)
         text = last_text_from_transcript(lines)
@@ -288,15 +324,16 @@ def main() -> int:
     cont_tail = bool(short and tail and CONT_TAIL.search(tail))
     if not cont_tail and len(text.strip()) < 600 and CONT_WEAK.search(tail) and not QUOTED_WEAK.search(tail):
         cont_tail = True
-    # 只说不做：短消息 + 本轮零工具调用 + 结尾在宣告动作 → 打回要求立即动手
+    # 只说不做：短消息 + 结尾在宣告动作 → 打回要求立即动手（不依赖 transcript）
+    if not cont_tail and len(text.strip()) < 600:
+        if CONT_ACTION.search(tail) and not QUOTED_WEAK.search(tail):
+            cont_tail = True
     if not cont_tail and len(text.strip()) < 600 and transcript_path:
         lines_all = read_transcript(transcript_path)
         zero_tools = turn_tool_count(lines_all) == 0
         user_text = last_user_text(lines_all).strip()
-        if CONT_ACTION.search(tail) and not QUOTED_WEAK.search(tail) and zero_tools:
-            cont_tail = True
         # 意图判定：用户下达的是执行指令、不是问句；本轮零工具调用；回复又短 → 视为"只说不做"
-        if not cont_tail and zero_tools and user_text and not re.search(r"[?？]\s*$", user_text) \
+        if zero_tools and user_text and not re.search(r"[?？]\s*$", user_text) \
                 and USER_ACTION.search(user_text) and not awaiting_user and not done:
             cont_tail = True
     incomplete = (pending > 0 or cont_tail) and not awaiting_user and not done
@@ -320,7 +357,10 @@ def main() -> int:
     if incomplete and blocks >= MAX_BLOCKS:
         log(f"STOP-ALLOW(cap) session={session_id} blocks={blocks} pending={pending}")
     else:
-        log(f"STOP-ALLOW session={session_id} pending={pending} cont_tail={cont_tail} awaiting_user={awaiting_user} done={done}")
+        log(f"STOP-ALLOW session={session_id} pending={pending} cont_tail={cont_tail} awaiting_user={awaiting_user} done={done} tp={'yes' if transcript_path else 'no'} keys={','.join(sorted(data.keys()))}")
+        if not incomplete and not awaiting_user and not done and short and SUSPECT_TAIL.search(tail):
+            st["suspect"] = tail[-200:]
+            log(f"STOP-SUSPECT session={session_id} tail={tail[-90:]!r}")
     st["blocks"] = 0
     save_state(spath, st)
     return 0

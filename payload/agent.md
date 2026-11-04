@@ -176,3 +176,9 @@ When the user needs a **file** (report, handout, notes, paper) rather than a cha
 - **规则**：任何时候做"一次配置、多 agent / 多设备复用"的操作——包括 hooks、settings.json、autocompact、MCP 安装、skills、权限、模型路由等 agent 行为配置——完成后必须询问用户："是否写入同步记忆 `~/agents/sync/sync_agent_config.md`？" 用户同意后更新该文件（本机配置说明、跨平台差异、验证方法），并提交推送到远端 git 仓库。
 - **Why（2026-10-31）**：用户有多台设备（macOS / Linux / Windows）和多个 agent 客户端，配置只存在单机会导致重复劳动与行为漂移；长任务钩子等关键配置必须一次配置、处处复用。
 - **How to apply**：文档面向"其他设备的 agent"——只描述原理、路径差异与验收标准，不提供一步到位的脚本，让对方 agent 结合本机环境自行选择最优实现；修改前先读文档避免重复/冲突；密钥一律 `${ENV}` 占位，真实值不入库；CC Switch/供应商路由属机器特有，不纳入同步。
+
+### 10.6 钩子漏判自愈（强制）
+
+- **规则**：回合异常结束（没有 `wrap_up`、Stop 钩子未拦截、或你发现自己"说了要做却没做"）时，不要只向用户解释后停下。必须先自查 `~/.claude/hooks/keep_working.log` 与对应 transcript 尾部，定位漏判的句式或字段，修补 `~/.claude/hooks/keep_working.py`（必要时 `keep_working.sh`），把新句式补进 `~/.claude/hooks/selftest.sh` 并跑通 `ALL PASS`，然后回到中断前的原任务继续。
+- **Why（2026-11-04）**：实测两次漏判——"先诊断 VPS 时钟。""我查一下成交明细…" 结尾未被续跑语正则识别；Desktop 的 Stop 事件虽带 `transcript_path`，但 transcript 在 Stop 时可能尚未落盘，导致"零工具调用"兜底同时失效。用户明确要求 agent 自行发现并修复，而不是等用户报告。
+- **How to apply**：钩子现在会在放行时用 `SUSPECT_TAIL` 记录 `STOP-SUSPECT`，并在下一条 UserPromptSubmit 注入"钩子自查"提醒。看到该提醒或用户指出中断时：读日志 → 用原文复现 → 改正则/兜底 → 加 selftest 用例 → 跑 `selftest.sh` → 更新 `~/agents/sync/sync_agent_config.md` §2.3 的内嵌脚本与变更记录 → commit/push → 继续原任务。

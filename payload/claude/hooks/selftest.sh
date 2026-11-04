@@ -15,11 +15,15 @@ mk tools '{"type":"user","message":{"content":"继续推进游戏"}}
 {"type":"assistant","message":{"content":[{"type":"text","text":"已完成并通过验证。"}]}}'
 mk pending '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__ccd_turn__update_plan","input":{"items":[{"content":"a","status":"in_progress"}]}}]}}'
 run() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"selftest-$2\",\"tool_name\":\"$3\",\"transcript_path\":\"$T/$4.jsonl\"}" | /bin/sh "$H/keep_working.sh" >/dev/null 2>&1; echo $?; }
+runmsg() { echo "{\"hook_event_name\":\"Stop\",\"session_id\":\"selftest-$1\",\"last_assistant_message\":\"$2\"}" | /bin/sh "$H/keep_working.sh" >/dev/null 2>&1; echo $?; }
 fail=0
 [ "$(run Stop a '' notools)" = "2" ] || { echo "FAIL notools"; fail=1; }
 [ "$(run Stop b '' question)" = "0" ] || { echo "FAIL question"; fail=1; }
 [ "$(run Stop c '' tools)" = "0" ] || { echo "FAIL tools"; fail=1; }
 [ "$(run Stop d '' pending)" = "2" ] || { echo "FAIL pending"; fail=1; }
 [ "$(run PreToolUse e mcp__ccd_turn__wrap_up pending)" = "2" ] || { echo "FAIL wrapup"; fail=1; }
+[ "$(runmsg f '价格跌到 1058。先诊断 VPS 时钟。')" = "2" ] || { echo "FAIL cont-action-first"; fail=1; }
+[ "$(runmsg g '我查一下成交明细和状态文件，确认不是逻辑 bug。')" = "2" ] || { echo "FAIL cont-action-check"; fail=1; }
+[ "$(runmsg h '现价 1064，网格累计 +1.40U，空腿五档在挂，多腿关闭。')" = "0" ] || { echo "FAIL complete-answer"; fail=1; }
 rm -f "$H"/state/selftest-*.json
 if [ "$fail" = "0" ]; then echo "ALL PASS"; else echo "FAILED"; exit 1; fi
