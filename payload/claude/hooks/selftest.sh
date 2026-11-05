@@ -25,5 +25,8 @@ fail=0
 [ "$(runmsg f '价格跌到 1058。先诊断 VPS 时钟。')" = "2" ] || { echo "FAIL cont-action-first"; fail=1; }
 [ "$(runmsg g '我查一下成交明细和状态文件，确认不是逻辑 bug。')" = "2" ] || { echo "FAIL cont-action-check"; fail=1; }
 [ "$(runmsg h '现价 1064，网格累计 +1.40U，空腿五档在挂，多腿关闭。')" = "0" ] || { echo "FAIL complete-answer"; fail=1; }
+[ "$(runmsg i '止损单已挂上，核对一下它和持仓状态。')" = "2" ] || { echo "FAIL bare-action"; fail=1; }
+[ "$(runmsg j '我在试正确参数。')" = "2" ] || { echo "FAIL wo-zai-shi"; fail=1; }
+[ "$(runmsg k '账户权益 32.9U，风险已核对。')" = "0" ] || { echo "FAIL checked-done"; fail=1; }
 rm -f "$H"/state/selftest-*.json
 if [ "$fail" = "0" ]; then echo "ALL PASS"; else echo "FAILED"; exit 1; fi
