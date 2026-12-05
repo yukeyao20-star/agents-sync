@@ -28,10 +28,10 @@
   },
   "modelSettings": {
     "deepseek-v4.1-flash": {
-      "autoCompactWindow": 900000
+      "autoCompactWindow": 550000
     }
   },
-  "autoCompactWindow": 900000,
+  "autoCompactWindow": 550000,
   "skipDangerousModePermissionPrompt": true,
   "theme": "dark",
   "enabledPlugins": {
