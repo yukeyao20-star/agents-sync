@@ -81,10 +81,10 @@
   },
   "modelSettings": {
     "deepseek-v4.1-flash": {
-      "autoCompactWindow": 900000
+      "autoCompactWindow": 550000
     }
   },
-  "autoCompactWindow": 900000,
+  "autoCompactWindow": 550000,
   "skipDangerousModePermissionPrompt": true,
   "theme": "dark",
   "enabledPlugins": {
@@ -93,7 +93,7 @@
 }
 ```
   要点：
-  - `autoCompactWindow: 900000`：自动压缩窗口按 90 万 token 计；`modelSettings["deepseek-v4.1-flash"].autoCompactWindow` 同义覆盖（模型名随供应商调整）；
+  - `autoCompactWindow: 550000`：自动压缩窗口按 55 万 token 计（2026-12-06 由 900k 调低）；`modelSettings[<当前模型名>].autoCompactWindow` 同义覆盖，且同一文件内 modelSettings 的按模型值优先于顶层值（模型名随供应商调整，`/autocompact` 按规范模型名写入）；
   - `permissions.defaultMode: bypassPermissions`、`skipDangerousModePermissionPrompt: true` 是本机自用选择，其他设备请评估安全边界后决定；
   - `env` 中的模型名与 base URL 属本机网关配置，跨设备复制时核对供应商；
   - `enabledPlugins`、`theme` 可按设备喜好调整。
