@@ -1,6 +1,6 @@
 // Global Extended Script for Clash Verge Rev
 // 核心原则：所有出口完全受你手动掌控，绝不在背后偷偷走自动测速串区。
-// 1. Claude / Anthropic 及相关风控辅助域名强制仅走日本节点（默认固定单个日本节点，无日本节点直接 REJECT）。
+// 1. Claude / Anthropic 及相关风控辅助域名强制仅走日本节点（纯手动固定节点，无日本节点直接 REJECT）。
 // 2. 任意机场订阅里绕过主手动分组、直接指向 url-test / fallback / load-balance 自动组的规则，
 //    全部自动改回主手动选择组（如 Proxies / 节点选择），杜绝后台静默切到香港/其他地区。
 
@@ -8,7 +8,7 @@ function main(config, profileName) {
   if (!config || typeof config !== 'object') return config;
 
   var proxies = Array.isArray(config.proxies) ? config.proxies : [];
-  var jpInclude = /(日本|东京|大阪|🇯🇵|\bJP\b|Japan|Tokyo|Osaka)/i;
+  var jpInclude = /(日本|东京|大阪|埼玉|🇯🇵|\b(?:JP|NRT|HND|TYO|KIX|OSA)\b|Japan|Tokyo|Osaka|Saitama)/i;
   var jpExclude = /(勿选|流量|剩余|到期|用量|套餐|官网|重置|过期|说明|通知|维护|失联|香港|新加坡|美国|台湾|英国|韩国|🇭🇰|🇸🇬|🇺🇸|🇹🇼|🇬🇧|🇰🇷|📊|ℹ️|📢)/i;
 
   var jpNames = [];
@@ -22,14 +22,14 @@ function main(config, profileName) {
   }
 
   var GROUP_SELECT = '🇯🇵 Claude-JP-Only';
-  var GROUP_AUTO = '🇯🇵 Claude-JP-Auto';
+  var LEGACY_AUTO = '🇯🇵 Claude-JP-Auto';
   var target = jpNames.length > 0 ? GROUP_SELECT : 'REJECT';
 
   var groups = Array.isArray(config['proxy-groups']) ? config['proxy-groups'] : [];
   var cleanGroups = [];
   for (var g = 0; g < groups.length; g++) {
     var grp = groups[g];
-    if (!grp || grp.name === GROUP_SELECT || grp.name === GROUP_AUTO) continue;
+    if (!grp || grp.name === GROUP_SELECT || grp.name === LEGACY_AUTO) continue;
     cleanGroups.push(grp);
   }
 
@@ -51,31 +51,12 @@ function main(config, profileName) {
     }
   }
 
-  if (jpNames.length > 0) {
-    cleanGroups.unshift(
-      {
-        name: GROUP_SELECT,
-        type: 'select',
-        // 默认固定单个日本节点（不背着你乱跳 IP），想自动容灾再手动点 🇯🇵 Claude-JP-Auto
-        proxies: jpNames.concat([GROUP_AUTO, 'REJECT']),
-      },
-      {
-        name: GROUP_AUTO,
-        type: 'fallback',
-        url: 'https://www.gstatic.com/generate_204',
-        interval: 120,
-        timeout: 3000,
-        lazy: false,
-        proxies: jpNames.slice(),
-      }
-    );
-  } else {
-    cleanGroups.unshift({
-      name: GROUP_SELECT,
-      type: 'select',
-      proxies: ['REJECT'],
-    });
-  }
+  // 纯手动固定节点组（零自动跳 IP），仅含真实日本节点 + REJECT
+  cleanGroups.unshift({
+    name: GROUP_SELECT,
+    type: 'select',
+    proxies: jpNames.length > 0 ? jpNames.concat(['REJECT']) : ['REJECT'],
+  });
   config['proxy-groups'] = cleanGroups;
 
   var claudeRules = [

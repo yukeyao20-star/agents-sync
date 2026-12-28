@@ -895,9 +895,9 @@ exit 0
 
 - **同步文件**：`payload/clash-verge/Script.js`（全局扩展脚本）与 `payload/clash-verge/Merge.yaml`（全局扩展合并配置）；**零订阅 URL、零节点密码、零私钥**，对任意第三方机场与自建订阅均通用。
 - **核心策略**：
-  1. **Claude / Anthropic 纯日本硬隔离**：自动筛选当前订阅中的真实日本节点（排除含 `勿选/流量/到期/用量/📊` 等提示节点与其他地区节点），生成 `🇯🇵 Claude-JP-Only`（`select`，含 `🇯🇵 Claude-JP-Auto` 故障转移与 `REJECT`）——**绝不含 `DIRECT` 或任何非日本节点**；若当前订阅无日本节点，所有 Claude 规则直接指向 `REJECT` 防串区封号。
+  1. **Claude / Anthropic 纯日本硬隔离**：自动筛选当前订阅中的真实日本节点（匹配 `日本/东京/大阪/埼玉/🇯🇵/JP/NRT/HND/TYO/KIX/OSA/Japan/Tokyo/Osaka/Saitama`，排除含 `勿选/流量/到期/用量/📊` 等提示节点与其他地区节点），仅生成纯手动固定分组 `🇯🇵 Claude-JP-Only`（`select`，仅含真实日本节点与 `REJECT`，无任何自动跳 IP 分组与 `DIRECT`）；若当前订阅无日本节点，所有 Claude 规则直接指向 `REJECT` 防串区封号。
   2. **置顶覆盖主站 + 风控辅助域名**：除 `claude.ai / claude.com / claude.app / claude.gg / clau.de / claudeusercontent.com / claudemcpcontent.com / anthropic.com / GEOSITE,anthropic / DOMAIN-KEYWORD,claude|anthropic` 外，一并锁定 `siftscience.com / sift.com / us5.datadoghq.com / us.sentry.io / statsigapi.net / challenges.cloudflare.com / usefathom.com / intercom.io / intercomcdn.com / stripe.com / stripe.network / fcmtoken.googleapis.com / 34.8.0.0/16` 与 `PROCESS-NAME,claude`（先置顶放行 `127.0.0.0/8`、`::1/128` 直连，不干扰本机 CC Switch）。
-  3. **主控权收拢（适配任意第三方机场）**：自动识别订阅中的主手动选择组（`Proxies` / `节点选择` / `Proxy` 等）以及所有自动分组（`url-test` / `fallback` / `load-balance`），将所有绕过主手动组直接指向自动组的规则（含 `MATCH`）统一改写回主手动组——杜绝任何机场规则在背后偷偷走自动测速串区；`🇯🇵 Claude-JP-Only` 默认也优先固定单个具体日本节点而非自动跳 IP。
+  3. **主控权收拢（适配任意第三方机场）**：自动识别订阅中的主手动选择组（`Proxies` / `节点选择` / `Proxy` 等）以及所有自动分组（`url-test` / `fallback` / `load-balance`），将所有绕过主手动组直接指向自动组的规则（含 `MATCH`）统一改写回主手动组——杜绝任何机场规则在背后偷偷走自动测速串区。
   4. **Tailscale 分流**（`Merge.yaml`）：控制面（`controlplane/login.tailscale.com`、`192.200.0.0/16`）走代理，DERP 中继与内网段（`100.64.0.0/10`）直连并排除出 TUN。
 - **跨平台目标目录（安装前先备份原文件，覆盖后在 Clash Verge 重载配置或重启客户端生效）**：
   - macOS：`~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/profiles/`
