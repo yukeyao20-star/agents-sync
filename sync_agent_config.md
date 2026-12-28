@@ -661,7 +661,10 @@ exit 0
 | `davinci-resolve` | 专属 venv `~/agents/MCP/davinci-resolve-mcp/venv/bin/python` | 依赖本机 DaVinci Resolve 安装路径（macOS） |
 | `mywebsearch` | `~/agents/virtualenvs/agent-shared-test/bin/python` | 规避上游 WebSearch 流式限制的自建搜索 MCP |
 | `scope-recall` | 同上 | 需 `~/agents/scope_recall/instance/*.json` 与 embedding env |
+| `video-downloader` | `~/agents/virtualenvs/agent-shared-test/bin/python` | yt-dlp + imageio-ffmpeg（静态 ffmpeg 二进制）；给链接即可下载，支持 1800+ 站点；6 个工具见下 |
 | `mcp-server-commands` | `npx -y mcp-server-commands@0.8.2` | 无本地运行时依赖 |
+
+`video-downloader` 工具集：`video_probe`（只探测标题/时长/清晰度）、`video_download`（下载，久任务转后台返回 `job_id`）、`video_job_status` / `video_job_list` / `video_job_cancel`、`video_info`（环境自检）。参数支持 `quality=2160/1080/720/480/360`、`audio_only` + `audio_format=mp3/m4a/opus/wav/flac`、`playlist_items="1-5"` 批量、`cookies_from_browser="chrome"` 处理登录内容；默认输出 `~/Downloads/video-downloader`。依赖仅 `yt-dlp` + `imageio-ffmpeg`（后者提供静态 ffmpeg，server 首次启动自动软链到 `bin/ffmpeg` 供音视频轨合并）。
 
 **Desktop 侧配置**（macOS：`~/Library/Application Support/Claude-3p/claude_desktop_config.json`；Windows：`%APPDATA%\Claude\claude_desktop_config.json`；Linux：`~/.config/Claude/claude_desktop_config.json`，视安装方式）：
 ```json
@@ -693,6 +696,15 @@ exit 0
       "command": "/Users/lei/agents/virtualenvs/agent-shared-test/bin/python",
       "args": [
         "/Users/lei/agents/MCP/mywebsearch/server.py"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1"
+      }
+    },
+    "video-downloader": {
+      "command": "/Users/lei/agents/virtualenvs/agent-shared-test/bin/python",
+      "args": [
+        "/Users/lei/agents/MCP/video-downloader/server.py"
       ],
       "env": {
         "PYTHONUNBUFFERED": "1"
@@ -863,9 +875,35 @@ exit 0
 ### 2.6 运行时环境
 
 - `/usr/bin/python3`（3.9，Xcode CLT）与 `/Users/lei/miniconda3/bin/python3`（3.14）并存；钩子优先系统 python3，失败自动切 miniconda。
-- 共享虚拟环境：`~/agents/virtualenvs/agent-shared-test/bin/python`（临时脚本执行引擎，禁止 `pip --upgrade` 污染）。
+- 共享虚拟环境：`~/agents/virtualenvs/agent-shared-test/bin/python`（执行引擎，禁止 `pip --upgrade` 污染）。
 - Node：遵循仓库 lockfile；一次性 CLI 用 `npx -y`，禁止全局安装。
 - 桌面 App：`/Applications/Claude.app`（Claude-3p，user-data-dir `~/Library/Application Support/Claude-3p`）。
+
+**依赖归口（三级，见 `~/agents/agent.md` §10.7）**——先判断"谁会再用它、用多久"：
+
+| 级别 | 判断标准 | 位置 |
+|---|---|---|
+| 系统级 | 跨会话/跨项目复用（MCP、常驻工具链） | 优先并入 `agent-shared-test`；确实冲突才新建 `~/agents/virtualenvs/<name>/` |
+| 项目级 | 只服务当前项目但长期需要 | 项目内 `.venv/`；冲突兜底 `<project_root>/tmp/test_venv/` |
+| 一次性 | 只本会话调试，用户未要求保留 | `<project_root>/tmp/`，用完即删 |
+
+- 系统级**绝不能**放进任何项目的 `tmp/`——下个会话看不见，等于每次重造。
+- 项目级 `.venv/`、`tmp/test_venv/` 是允许且正确的位置，不要为"复用"把项目依赖塞进全局。
+- 共享环境当前额外承载：`yt-dlp`、`imageio-ffmpeg`（静态 ffmpeg），供 `video-downloader` MCP 使用。
+
+### 2.7 代理分流规则（Clash Verge Rev 全局扩展，不含订阅与密钥）
+
+- **同步文件**：`payload/clash-verge/Script.js`（全局扩展脚本）与 `payload/clash-verge/Merge.yaml`（全局扩展合并配置）；**零订阅 URL、零节点密码、零私钥**，对任意第三方机场与自建订阅均通用。
+- **核心策略**：
+  1. **Claude / Anthropic 纯日本硬隔离**：自动筛选当前订阅中的真实日本节点（排除含 `勿选/流量/到期/用量/📊` 等提示节点与其他地区节点），生成 `🇯🇵 Claude-JP-Only`（`select`，含 `🇯🇵 Claude-JP-Auto` 故障转移与 `REJECT`）——**绝不含 `DIRECT` 或任何非日本节点**；若当前订阅无日本节点，所有 Claude 规则直接指向 `REJECT` 防串区封号。
+  2. **置顶覆盖主站 + 风控辅助域名**：除 `claude.ai / claude.com / claude.app / claude.gg / clau.de / claudeusercontent.com / claudemcpcontent.com / anthropic.com / GEOSITE,anthropic / DOMAIN-KEYWORD,claude|anthropic` 外，一并锁定 `siftscience.com / sift.com / us5.datadoghq.com / us.sentry.io / statsigapi.net / challenges.cloudflare.com / usefathom.com / intercom.io / intercomcdn.com / stripe.com / stripe.network / fcmtoken.googleapis.com / 34.8.0.0/16` 与 `PROCESS-NAME,claude`（先置顶放行 `127.0.0.0/8`、`::1/128` 直连，不干扰本机 CC Switch）。
+  3. **主控权收拢**：当订阅同时存在 `Proxies`（手动总选）与 `♻️ 自动选择` 时，自动将绕过 `Proxies` 直奔 `♻️ 自动选择` 的规则（含 `MATCH`）改指向 `Proxies`，确保手动选节点真正接管全部普通海外流量。
+  4. **Tailscale 分流**（`Merge.yaml`）：控制面（`controlplane/login.tailscale.com`、`192.200.0.0/16`）走代理，DERP 中继与内网段（`100.64.0.0/10`）直连并排除出 TUN。
+- **跨平台目标目录（安装前先备份原文件，覆盖后在 Clash Verge 重载配置或重启客户端生效）**：
+  - macOS：`~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/profiles/`
+  - Windows：`%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles\`
+  - Linux：`~/.local/share/io.github.clash-verge-rev.clash-verge-rev/profiles/`
+- **验收标准**：保持「规则模式（Rule）」+ TUN 开启；验证 `https://claude.ai/cdn-cgi/trace` 返回 `loc=JP`；确认 `🇯🇵 Claude-JP-Only` 中不含任何非日本节点与 `DIRECT`；切换至无日本节点订阅时 Claude 规则目标自动变为 `REJECT`。
 
 ---
 
@@ -944,3 +982,5 @@ exit 0
 - 2026-10-31 v1：初版。汇总 macOS 本机配置（Claude Code settings/CLAUDE.md、长任务钩子四层 + 熔断、MCP 四件套、skills、运行时），给出 Linux/Windows 适配原则与验收清单；建立 `~/agents/sync` 与 jpvps bare 仓库。明确不包含 CC Switch/供应商路由与任何 token。
 - 2026-11-04 v2：修复 Stop 漏判。"先诊断 VPS 时钟。""我查一下成交明细…"等动作句式未被识别；续跑语新增"先诊断/我查一下/排查/核对/拉取…"等；动作判定不再依赖 transcript；transcript 字段兼容三种命名并按 session_id 反查；新增 `SUSPECT_TAIL` 放行自检与下回合"钩子自查"注入；selftest 增至 8 类用例（全部 PASS）。
 - 2026-11-05 v2.1：补"裸动作结尾"漏判（"核对一下…"）、"我在试…"、"先…算/给方案"；新增 `CONT_BARE` 分句级动作检测；selftest 扩到 11 类用例（ALL PASS）。
+- 2026-11-05 v3：新增 `video-downloader` MCP（yt-dlp + imageio-ffmpeg 静态 ffmpeg，复用共享环境，6 工具：probe/download/job_status/job_list/job_cancel/info）；§2.6 补"依赖三级归口"（系统级→共享环境 / 项目级→项目 `.venv` / 一次性→项目 `tmp`），对应 `~/agents/agent.md` §10.7。教训：初版曾把系统级 MCP 放进 `~/agents/MCP/<server>/.venv`（错位），又一度矫枉过正禁止项目 `.venv`（过界），三级模型才是正确抽象。
+- 2026-12-28 v4：新增 `payload/clash-verge/{Script.js,Merge.yaml}` 与 §2.7（Clash Verge Rev 跨订阅通用全局分流：Claude/Anthropic 及 Sift/Cloudflare/Datadog US5/Sentry/Statsig/Stripe 等辅助域名强制纯日本节点 + 无日本节点直接 `REJECT` 兜底；`♻️ 自动选择` 规则收拢归口到 `Proxies`；Tailscale 控制面代理/DERP 与 CGNAT 直连）。零订阅 URL 与密钥，可直接跨设备同步。

@@ -1,0 +1,30 @@
+# Profile Enhancement Merge Template for Clash Verge
+
+profile:
+  store-selected: true
+
+# Tailscale 分流规则
+# 实测结论（2026-09-15）：
+#   - 控制面 controlplane/login.tailscale.com（192.200.0.0/16）直连被墙：
+#     TCP 能建、TLS ClientHello 发出后静默黑洞，8s 超时，任何 SNI 都一样 → 整段不可达
+#   - DERP 中继直连完全正常且更快：东京 59ms / 香港 86ms / 新加坡 86ms（走代理要 98~169ms）
+#   - DIRECT 出口本身没问题（apple.com 26ms 通），所以不是 Clash 的锅
+# 因此：控制面必须走代理，DERP 保持直连，节点内网段必须直连
+prepend-rules:
+  # 1) 控制面 + 登录：直连不通，必须走代理
+  - DOMAIN-SUFFIX,controlplane.tailscale.com,Proxies
+  - DOMAIN-SUFFIX,login.tailscale.com,Proxies
+  - IP-CIDR,192.200.0.0/16,Proxies,no-resolve
+  # 2) DERP 中继：直连更快，走直连
+  - DOMAIN-REGEX,^derp[0-9]+[a-z]?\.tailscale\.com$,DIRECT
+  # 3) 其余 tailscale 域名兜底直连
+  - DOMAIN-SUFFIX,tailscale.com,DIRECT
+  - DOMAIN-SUFFIX,tailscale.io,DIRECT
+  - DOMAIN-SUFFIX,ts.net,DIRECT
+  # 4) Tailscale 内网段：必须直连，不能被代理吞掉
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - IP-CIDR,100.100.100.100/32,DIRECT,no-resolve
+
+tun:
+  route-exclude-address:
+    - 100.64.0.0/10
