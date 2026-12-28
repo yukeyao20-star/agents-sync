@@ -1,8 +1,9 @@
 // Global Extended Script for Clash Verge Rev
-// 核心原则：所有出口完全受你手动掌控，绝不在背后偷偷走自动测速串区。
+// 核心原则：彻底移除所有自动测速/故障转移/负载均衡分组，100% 由你手动掌控节点，绝不在背后偷偷切区。
 // 1. Claude / Anthropic 及相关风控辅助域名强制仅走日本节点（纯手动固定节点，无日本节点直接 REJECT）。
-// 2. 任意机场订阅里绕过主手动分组、直接指向 url-test / fallback / load-balance 自动组的规则，
-//    全部自动改回主手动选择组（如 Proxies / 节点选择），杜绝后台静默切到香港/其他地区。
+// 2. 自动识别并彻底删除任意订阅中的所有自动分组（url-test / fallback / load-balance），
+//    从剩余手动分组的节点列表中剔除对它们的引用（若手动组原本只引用自动组则自动展开其中真实节点防空组），
+//    并将所有指向自动组的规则统一收拢回主手动选择组（如 Proxies / 节点选择）。
 
 function main(config, profileName) {
   if (!config || typeof config !== 'object') return config;
@@ -10,12 +11,17 @@ function main(config, profileName) {
   var proxies = Array.isArray(config.proxies) ? config.proxies : [];
   var jpInclude = /(日本|东京|大阪|埼玉|🇯🇵|\b(?:JP|NRT|HND|TYO|KIX|OSA)\b|Japan|Tokyo|Osaka|Saitama)/i;
   var jpExclude = /(勿选|流量|剩余|到期|用量|套餐|官网|重置|过期|说明|通知|维护|失联|香港|新加坡|美国|台湾|英国|韩国|🇭🇰|🇸🇬|🇺🇸|🇹🇼|🇬🇧|🇰🇷|📊|ℹ️|📢)/i;
+  var infoNodeExclude = /(勿选|流量|剩余|到期|用量|套餐|官网|重置|过期|说明|通知|维护|失联|📊|ℹ️|📢)/i;
 
   var jpNames = [];
+  var allRealNames = [];
   for (var i = 0; i < proxies.length; i++) {
     var p = proxies[i];
     if (!p || typeof p.name !== 'string') continue;
     if (!p.server || !p.port) continue;
+    if (!infoNodeExclude.test(p.name) && allRealNames.indexOf(p.name) === -1) {
+      allRealNames.push(p.name);
+    }
     if (jpInclude.test(p.name) && !jpExclude.test(p.name)) {
       if (jpNames.indexOf(p.name) === -1) jpNames.push(p.name);
     }
@@ -26,24 +32,22 @@ function main(config, profileName) {
   var target = jpNames.length > 0 ? GROUP_SELECT : 'REJECT';
 
   var groups = Array.isArray(config['proxy-groups']) ? config['proxy-groups'] : [];
-  var cleanGroups = [];
-  for (var g = 0; g < groups.length; g++) {
-    var grp = groups[g];
-    if (!grp || grp.name === GROUP_SELECT || grp.name === LEGACY_AUTO) continue;
-    cleanGroups.push(grp);
-  }
 
-  // 识别该订阅的主手动总分组（适配任意机场命名：Proxies / 节点选择 / Proxy / 代理等）
-  // 以及所有会「背后自动切节点」的自动分组（url-test / fallback / load-balance）
+  // 第一遍扫描：识别所有自动分组（url-test / fallback / load-balance）与主手动选择组
   var mainSelectName = '';
   var mainSelectHint = /^(?:.*?(?:Proxies|Proxy|节点选择|手动选择|全局选择|代理选择|默认代理).*)$/i;
   var infoGroupHint = /(用量|流量|剩余|到期|套餐|官网|勿选|📊|ℹ️|📢)/i;
   var autoGroupNames = {};
-  for (var gi = 0; gi < cleanGroups.length; gi++) {
-    var cur = cleanGroups[gi];
+  var autoGroupMap = {};
+  autoGroupNames[LEGACY_AUTO] = true;
+
+  for (var gi = 0; gi < groups.length; gi++) {
+    var cur = groups[gi];
     if (!cur || typeof cur.name !== 'string') continue;
+    if (cur.name === GROUP_SELECT || cur.name === LEGACY_AUTO) continue;
     if (cur.type === 'url-test' || cur.type === 'fallback' || cur.type === 'load-balance') {
       autoGroupNames[cur.name] = true;
+      autoGroupMap[cur.name] = cur;
     } else if (cur.type === 'select' && !infoGroupHint.test(cur.name)) {
       if (!mainSelectName || (mainSelectHint.test(cur.name) && !mainSelectHint.test(mainSelectName))) {
         mainSelectName = cur.name;
@@ -51,7 +55,76 @@ function main(config, profileName) {
     }
   }
 
-  // 纯手动固定节点组（零自动跳 IP），仅含真实日本节点 + REJECT
+  // 递归展开被删除自动组里的真实节点（仅用于避免某些第三方机场的手动组删完自动组后变空）
+  function collectConcreteFromAuto(groupName, visited, out) {
+    if (visited[groupName]) return;
+    visited[groupName] = true;
+    var ag = autoGroupMap[groupName];
+    if (!ag || !Array.isArray(ag.proxies)) return;
+    for (var k = 0; k < ag.proxies.length; k++) {
+      var item = ag.proxies[k];
+      if (typeof item !== 'string') continue;
+      if (autoGroupNames[item]) {
+        collectConcreteFromAuto(item, visited, out);
+      } else if (out.indexOf(item) === -1) {
+        out.push(item);
+      }
+    }
+  }
+
+  // 第二遍构建：彻底删除所有自动分组，并清理剩余手动分组内对自动分组的引用
+  var cleanGroups = [];
+  for (var g = 0; g < groups.length; g++) {
+    var grp = groups[g];
+    if (!grp || typeof grp.name !== 'string') continue;
+    if (grp.name === GROUP_SELECT || autoGroupNames[grp.name]) continue;
+
+    if (Array.isArray(grp.proxies)) {
+      var existingNonAuto = {};
+      for (var pe = 0; pe < grp.proxies.length; pe++) {
+        var en = grp.proxies[pe];
+        if (typeof en === 'string' && !autoGroupNames[en]) {
+          existingNonAuto[en] = true;
+        }
+      }
+      var kept = [];
+      for (var pi = 0; pi < grp.proxies.length; pi++) {
+        var pname = grp.proxies[pi];
+        if (typeof pname !== 'string') continue;
+        if (autoGroupNames[pname]) {
+          // 若自动组里包含当前手动组未直接列出的真实节点（例如第三方机场主组只列自动组），在原位展开防空组且避免 DIRECT 排第一
+          var expanded = [];
+          collectConcreteFromAuto(pname, {}, expanded);
+          for (var ei = 0; ei < expanded.length; ei++) {
+            var ep = expanded[ei];
+            if (!existingNonAuto[ep] && kept.indexOf(ep) === -1) {
+              kept.push(ep);
+            }
+          }
+        } else if (kept.indexOf(pname) === -1) {
+          kept.push(pname);
+        }
+      }
+      if (kept.length === 0 && !grp.use && !grp['include-all']) {
+        kept = allRealNames.length > 0 ? allRealNames.concat(['REJECT']) : ['REJECT'];
+      }
+      grp.proxies = kept;
+    }
+
+    cleanGroups.push(grp);
+  }
+
+  // 若某个订阅本身完全没有手动选择组（全都是自动组），自动补一个纯手动 Proxies 组承接规则
+  if (!mainSelectName && allRealNames.length > 0) {
+    mainSelectName = 'Proxies';
+    cleanGroups.unshift({
+      name: mainSelectName,
+      type: 'select',
+      proxies: allRealNames.concat(['DIRECT']),
+    });
+  }
+
+  // 置顶纯手动固定日本节点组（零自动跳 IP），仅含真实日本节点 + REJECT
   cleanGroups.unshift({
     name: GROUP_SELECT,
     type: 'select',
@@ -95,28 +168,24 @@ function main(config, profileName) {
   ];
 
   var rules = Array.isArray(config.rules) ? config.rules : [];
-  // 杜绝任何机场订阅在背后把流量直接扔给自动测速组（url-test/fallback/load-balance）：
-  // 统一收拢回你的主手动选择组，确保「你选哪个节点就 100% 走哪个节点」。
-  if (mainSelectName) {
-    var rewritten = [];
-    for (var ri = 0; ri < rules.length; ri++) {
-      var r = rules[ri];
-      if (typeof r === 'string') {
-        var parts = r.split(',');
-        var last = parts[parts.length - 1];
-        if (parts.length >= 2 && autoGroupNames[last]) {
-          parts[parts.length - 1] = mainSelectName;
-          r = parts.join(',');
-        } else if (parts.length >= 3 && last === 'no-resolve' && autoGroupNames[parts[parts.length - 2]]) {
-          parts[parts.length - 2] = mainSelectName;
-          r = parts.join(',');
-        }
+  var fallbackTarget = mainSelectName || 'REJECT';
+  var rewritten = [];
+  for (var ri = 0; ri < rules.length; ri++) {
+    var r = rules[ri];
+    if (typeof r === 'string') {
+      var parts = r.split(',');
+      var last = parts[parts.length - 1];
+      if (parts.length >= 2 && autoGroupNames[last]) {
+        parts[parts.length - 1] = fallbackTarget;
+        r = parts.join(',');
+      } else if (parts.length >= 3 && last === 'no-resolve' && autoGroupNames[parts[parts.length - 2]]) {
+        parts[parts.length - 2] = fallbackTarget;
+        r = parts.join(',');
       }
-      rewritten.push(r);
     }
-    rules = rewritten;
+    rewritten.push(r);
   }
-  config.rules = claudeRules.concat(rules);
+  config.rules = claudeRules.concat(rewritten);
 
   return config;
 }

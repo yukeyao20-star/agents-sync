@@ -897,13 +897,13 @@ exit 0
 - **核心策略**：
   1. **Claude / Anthropic 纯日本硬隔离**：自动筛选当前订阅中的真实日本节点（匹配 `日本/东京/大阪/埼玉/🇯🇵/JP/NRT/HND/TYO/KIX/OSA/Japan/Tokyo/Osaka/Saitama`，排除含 `勿选/流量/到期/用量/📊` 等提示节点与其他地区节点），仅生成纯手动固定分组 `🇯🇵 Claude-JP-Only`（`select`，仅含真实日本节点与 `REJECT`，无任何自动跳 IP 分组与 `DIRECT`）；若当前订阅无日本节点，所有 Claude 规则直接指向 `REJECT` 防串区封号。
   2. **置顶覆盖主站 + 风控辅助域名**：除 `claude.ai / claude.com / claude.app / claude.gg / clau.de / claudeusercontent.com / claudemcpcontent.com / anthropic.com / GEOSITE,anthropic / DOMAIN-KEYWORD,claude|anthropic` 外，一并锁定 `siftscience.com / sift.com / us5.datadoghq.com / us.sentry.io / statsigapi.net / challenges.cloudflare.com / usefathom.com / intercom.io / intercomcdn.com / stripe.com / stripe.network / fcmtoken.googleapis.com / 34.8.0.0/16` 与 `PROCESS-NAME,claude`（先置顶放行 `127.0.0.0/8`、`::1/128` 直连，不干扰本机 CC Switch）。
-  3. **主控权收拢（适配任意第三方机场）**：自动识别订阅中的主手动选择组（`Proxies` / `节点选择` / `Proxy` 等）以及所有自动分组（`url-test` / `fallback` / `load-balance`），将所有绕过主手动组直接指向自动组的规则（含 `MATCH`）统一改写回主手动组——杜绝任何机场规则在背后偷偷走自动测速串区。
+  3. **彻底清除自动分组与主控权收拢（适配任意第三方机场）**：自动识别订阅中的所有自动分组（`url-test` / `fallback` / `load-balance`）并**直接从 `proxy-groups` 删除**，同时从剩余所有手动 `select` 分组的节点列表中剔除对它们的引用（若某第三方机场的手动组原本只列了自动组，自动按原位展开其真实节点防空组且避免 `DIRECT` 排第一）；所有指向自动组的规则（含 `MATCH`）统一改写回主手动选择组（`Proxies` / `节点选择` / `Proxy` 等；若订阅完全无手动组则自动补建 `Proxies`），彻底杜绝任何自动测速与后台静默切区。
   4. **Tailscale 分流**（`Merge.yaml`）：控制面（`controlplane/login.tailscale.com`、`192.200.0.0/16`）走代理，DERP 中继与内网段（`100.64.0.0/10`）直连并排除出 TUN。
 - **跨平台目标目录（安装前先备份原文件，覆盖后在 Clash Verge 重载配置或重启客户端生效）**：
   - macOS：`~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/profiles/`
   - Windows：`%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles\`
   - Linux：`~/.local/share/io.github.clash-verge-rev.clash-verge-rev/profiles/`
-- **验收标准**：保持「规则模式（Rule）」+ TUN 开启；验证 `https://claude.ai/cdn-cgi/trace` 返回 `loc=JP`；确认 `🇯🇵 Claude-JP-Only` 中不含任何非日本节点与 `DIRECT`；切换至无日本节点订阅时 Claude 规则目标自动变为 `REJECT`。
+- **验收标准**：保持「规则模式（Rule）」+ TUN 开启；验证 `https://claude.ai/cdn-cgi/trace` 返回 `loc=JP`；确认 Mihomo `/proxies` 中零 `URLTest` / `Fallback` / `LoadBalance` 自动分组；确认 `🇯🇵 Claude-JP-Only` 中不含任何非日本节点与 `DIRECT`；切换至无日本节点订阅时 Claude 规则目标自动变为 `REJECT`。
 
 ---
 
@@ -984,3 +984,4 @@ exit 0
 - 2026-11-05 v2.1：补"裸动作结尾"漏判（"核对一下…"）、"我在试…"、"先…算/给方案"；新增 `CONT_BARE` 分句级动作检测；selftest 扩到 11 类用例（ALL PASS）。
 - 2026-11-05 v3：新增 `video-downloader` MCP（yt-dlp + imageio-ffmpeg 静态 ffmpeg，复用共享环境，6 工具：probe/download/job_status/job_list/job_cancel/info）；§2.6 补"依赖三级归口"（系统级→共享环境 / 项目级→项目 `.venv` / 一次性→项目 `tmp`），对应 `~/agents/agent.md` §10.7。教训：初版曾把系统级 MCP 放进 `~/agents/MCP/<server>/.venv`（错位），又一度矫枉过正禁止项目 `.venv`（过界），三级模型才是正确抽象。
 - 2026-12-28 v4：新增 `payload/clash-verge/{Script.js,Merge.yaml}` 与 §2.7（Clash Verge Rev 跨订阅通用全局分流：Claude/Anthropic 及 Sift/Cloudflare/Datadog US5/Sentry/Statsig/Stripe 等辅助域名强制纯日本节点 + 无日本节点直接 `REJECT` 兜底；`♻️ 自动选择` 规则收拢归口到 `Proxies`；Tailscale 控制面代理/DERP 与 CGNAT 直连）。零订阅 URL 与密钥，可直接跨设备同步。
+- 2026-12-28 v4.1：升级 `payload/clash-verge/Script.js` 与 §2.7，从「仅改写规则」升级为**彻底删除所有 `url-test` / `fallback` / `load-balance` 自动分组**并清理所有手动组中的引用（第三方机场手动组若仅引用自动组则自动原位展开真实节点），实现 100% 手动可控、零自动分组残留。
